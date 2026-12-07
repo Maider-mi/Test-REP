@@ -415,4 +415,129 @@ function uvcSummary84(a){let base=D.target===D.year?a:model(D.year),pending=sum(
 
 render();save();
 
+
+// V8.7 — scénarios cumulables et lisibilité renforcée.
+function selected8Ids(){
+  let ids=(D.sc8?.selectedIds||[]).filter(id=>defs8.some(d=>d[0]===id));
+  if(!ids.length) ids=[choice8||'none'];
+  ids=[...new Set(ids)];
+  if(!ids.length) ids=['none'];
+  return ids;
+}
+function primary8Id(){
+  let ids=selected8Ids();
+  let p=D.sc8?.primaryId;
+  if(ids.includes(p)) return p;
+  return ids[ids.length-1]||'none';
+}
+function saveSelect8(ids,primary){
+  D.sc8??={};
+  D.sc8.selectedIds=ids;
+  D.sc8.primaryId=primary;
+  choice8=primary||ids[0]||'none';
+  save();
+}
+choose8=function(v){
+  let ids=selected8Ids();
+  if(v==='none'){
+    ids=['none'];
+    saveSelect8(ids,'none');
+    render();
+    return;
+  }
+  ids=ids.filter(x=>x!=='none');
+  if(ids.includes(v)) ids=ids.filter(x=>x!==v); else ids.push(v);
+  if(!ids.length) ids=['none'];
+  let primary=ids.includes(v)?v:(ids[ids.length-1]||'none');
+  saveSelect8(ids,primary);
+  render();
+};
+function scopeLabel8(s){return s==='M'?'REP ménagère':s==='P'?'REP PRO':'toutes filières';}
+function channelLabel8(ch){return ch==='all'?'tous les canaux':chanLabel(ch);}
+function scenarioLabel8(id){return (defs8.find(x=>x[0]===id)||['',id])[1];}
+function fmtHyp8(v){return (Math.round(v*10)/10).toString().replace('.',',');}
+function scenarioHint8(id,r,ch,s,h){
+  let c=cfg8(), scope=scopeLabel8(s), channel=channelLabel8(ch), shared=`Périmètre : ${scope} · ${channel}`;
+  if(id==='none') return `${shared} · croissance ${fmtHyp8(D.growth)} %/an`;
+  if(id==='light') return `${shared} · ${fmtHyp8(stratCfg('light').share)} % des emballages ciblés · −${fmtHyp8(stratCfg('light').reduce)} % de masse`;
+  if(id==='mono') return `${shared} · ${fmtHyp8(stratCfg('mono').share)} % des sachets complexes ciblés`;
+  if(id==='reuse') return `${shared} · ${fmtHyp8(stratCfg('reuse').share)} % du flux café ciblé · réemploi`;
+  if(id==='noservice') return `${shared} · ${fmtHyp8(c.share)} % des gobelets / couvercles supprimés`;
+  if(id==='allmark') return `${shared} · retrait des logos : gobelets${c.logoCup?' oui':' non'} · cartons PRO${c.logoCarton?' oui':' non'} · couvercles déjà sans logo`;
+  if(id==='coffee2') return `${shared} · ${fmtHyp8(c.coffeeShare)} % des ventes 1 kg transférées vers 2 kg`;
+  return shared;
+}
+function scenarioImpact8(id,r){
+  if(id==='none') return `Budget au poids de référence`;
+  if(r.blocked) return 'Hypothèses à compléter';
+  if(id==='coffee2') return `${f(r.oldUnits)} sachets 1 kg concernés → ${f(r.newUnits)} sachets 2 kg`;
+  if(id==='reuse') return `${f(r.reuse?.actualShare||0,1)} % du café annuel converti · ${f(r.reuse?.actualKg||0)} kg`;
+  return `${f(r.qty)} unités d’emballage concernées`;
+}
+function combinedCalc8(ids,h,ch,s,risk){
+  let baseR=calc8('none',h,ch,s,risk), picked=ids.filter(id=>id!=='none').map(id=>calc8(id,h,ch,s,risk));
+  if(!picked.length) return {...baseR, ids:['none'], name:'Sans action', picked:[], combined:false};
+  let gain=sum(picked,x=>x.blocked?0:x.gain), kg=sum(picked,x=>x.blocked?0:(x.kg||0)), blocked=picked.some(x=>x.blocked), qty=sum(picked,x=>x.blocked?0:(x.qty||0));
+  let by={};
+  let names=[...new Set(picked.flatMap(x=>Object.keys(x.by||{})))];
+  for(let k of names){
+    let base=(picked[0]?.by?.[k]?.base)??baseR.by?.[k]?.base??0;
+    let g=sum(picked,x=>x.blocked?0:(x.by?.[k]?.gain||0));
+    let m=sum(picked,x=>x.blocked?0:(x.by?.[k]?.kg||0));
+    by[k]={base,after:base-g,gain:g,kg:m};
+  }
+  return {id:'combined', ids, name:ids.map(scenarioLabel8).join(' + '), base:baseR.base, after:baseR.base-gain, gain, kg, qty, by, blocked, picked, combined:true,
+    netGain:picked.every(x=>x.netGain!=null)?sum(picked,x=>x.netGain):null,
+    oldUnits:sum(picked,x=>x.oldUnits||0), newUnits:sum(picked,x=>x.newUnits||0),
+    reuse:{actualKg:sum(picked,x=>x.reuse?.actualKg||0),actualShare:sum(picked,x=>x.reuse?.actualShare||0)},
+    missing:picked.some(x=>x.missing)
+  };
+}
+function combinedRows8(ids,years,ch,s,risk){
+  return years.map(y=>combinedCalc8(ids,y,ch,s,risk));
+}
+scenario8=function(){
+  let g=stratSettings(),h=Math.max(D.year,Math.min(2035,g.horizon)),ch=stratChannel,s=stratScope,b=scenarioBase8(h),cs=channelsOf(b);
+  if(ch!=='all'&&!cs.includes(ch)) ch=stratChannel='all';
+  let all=defs8.map(([id])=>calc8(id,h,ch,s,g.risk));
+  let ids=selected8Ids();
+  if(ids.length>1&&ids.includes('none')) ids=ids.filter(x=>x!=='none');
+  if(!ids.length) ids=['none'];
+  saveSelect8(ids, primary8Id());
+  let primary=primary8Id();
+  if(!ids.includes(primary)) primary=ids[ids.length-1]||'none';
+  let primaryRes=(primary==='none'&&ids.length===1)?all.find(x=>x.id==='none'):all.find(x=>x.id===primary)||all[0];
+  let combined=combinedCalc8(ids,h,ch,s,g.risk);
+  let constant=calc8('none',h,ch,s,0);
+  let years=Array.from({length:Math.max(1,h-Math.max(D.year,Math.min(h,2027))+1)},(_,i)=>Math.max(D.year,Math.min(h,2027))+i);
+  let yy=combinedRows8(ids,years,ch,s,g.risk);
+  let yyConst=years.map(y=>calc8('none',y,ch,s,0));
+  let showRisk=ids.length===1&&ids[0]==='none';
+  let graph=showRisk
+    ? [{name:'Sans action · barèmes constants',values:yyConst.map(x=>x.base)},{name:'Sans action · hausse simulée',values:yy.map(x=>x.base)}]
+    : [{name:'Sans action · hausse simulée',values:yy.map(x=>x.base)},{name:(ids.length>1?'Scénarios cumulés':'Scénario sélectionné')+' · hausse simulée',values:yy.map(x=>x.after)}];
+  let cards=defs8.map(([id,label,desc],i)=>{let x=all[i],sel=ids.includes(id),primaryFlag=primary===id&&sel;return `<button class="strat-card ${sel?'is-active':''}" onclick="choose8('${id}')"><span class="strat-card-title">${E(label)}</span><small>${E(desc)}</small><span class="strat-big ${id==='none'?'strat-positive':x.blocked?'strat-negative':(x.gain>=0?'strat-positive':'strat-negative')}">${id==='none'?eur(x.base):x.blocked?'À paramétrer':delta8(x.gain)}</span><small>${id==='none'?'Budget REP au poids / an':'Écart de REP au poids / an'} · ${h}</small><small>${E(scenarioHint8(id,x,ch,s,h))}</small><small>${E(scenarioImpact8(id,x))}</small><span class="strat-link">${sel?(primaryFlag?'Paramètres affichés · cliquer pour retirer':'Ajouté au cumul · cliquer pour retirer'):'Ajouter au cumul +'}</span></button>`}).join('');
+  let title=showRisk?'Sans action':(ids.length>1?'Cumul de scénarios':'Scénario sélectionné');
+  let name=showRisk?'Sans action':(ids.length>1?ids.map(scenarioLabel8).join(' + '):scenarioLabel8(primary));
+  let editor=(primary&&primary!=='none')?scenarioEditor8(primary):'';
+  let summaryText=showRisk
+    ? `<p class="strat-narrative">En ${h}, sans changement d’emballages, le budget REP au poids serait de <b>${eur(combined.base)}</b> avec une croissance des ventes de <b>${fmtHyp8(D.growth)} %/an</b>. La carte ci-dessous isole ensuite l’effet d’une hausse des barèmes à partir de 2028.</p>`
+    : combined.blocked
+      ? '<p><b>Simulation à compléter.</b> Au moins un scénario sélectionné nécessite encore des hypothèses complémentaires.</p>'
+      : `<p class="strat-narrative">En ${h}, sur <b>${scopeLabel8(s)}</b> et ${channelLabel8(ch)}, les scénarios sélectionnés conduiraient à un budget REP au poids de <b>${eur(combined.after)}</b> au lieu de <b>${eur(combined.base)}</b> si Litha ne fait rien.</p><p class="muted">Addition simple des effets REP des scénarios sélectionnés. Les recouvrements éventuels entre scénarios ne sont pas neutralisés automatiquement.</p>`;
+  let scenarioMetrics=showRisk?'':`<div class="scenario8-result"><div><small>Sans action</small><b class="big8">${eur(combined.base)}</b></div><div><small>Avec ${ids.length>1?'cumul':'scénario'}</small><b class="big8">${eur(combined.after)}</b></div><div><small>Écart annuel</small><b class="big8 ${combined.gain>=0?'positive':'negative'}">${delta8(combined.gain)}</b></div></div>`;
+  let scenarioText=showRisk?'':`<p>${ids.includes('reuse')?`${f(combined.reuse?.actualKg||0)} kg de café convertis via le réemploi. `:''}${ids.includes('coffee2')?`${f(combined.oldUnits||0)} sachets de 1 kg remplacés par ${f(combined.newUnits||0)} sachets de 2 kg. `:''}${!ids.includes('reuse')&&!ids.includes('coffee2')?`${f(combined.qty)} unités d’emballage concernées. `:''}Matière neuve évitée : ${f(combined.kg/1000,2)} t.</p>${combined.netGain!=null?`<p><b>Écart économique partiel (achats, REP et exploitation) : ${delta8(combined.netGain)}</b> · hors investissements.</p>`:''}${combined.missing?'<p class="notice">Estimation partielle : certaines masses ou matières manquent. Consulter les contrôles.</p>':''}`;
+  let riskBlock=showRisk?`<div class="card section risk8"><h2>Si Litha ne fait rien</h2><p>En ${h}, avec la même croissance des volumes, la hausse des barèmes de <b>${fmtHyp8(g.risk)} %/an</b> à partir de 2028 ferait passer le budget REP au poids de :</p><div class="risk8-grid"><div><small>Budget ${h} avec croissance des ventes, sans hausse supplémentaire des barèmes</small><b class="big8">${eur(constant.base)}</b><div class="bartrack"><div class="barfill" style="width:${100*constant.base/Math.max(1,constant.base,combined.base)}%"></div></div></div><div><small>Budget ${h} avec croissance des ventes + hausse simulée des barèmes</small><b class="big8">${eur(combined.base)}</b><div class="bartrack"><div class="barfill" style="width:${100*combined.base/Math.max(1,constant.base,combined.base)}%;background:#a7632c"></div></div></div><div><small>Surcoût annuel lié à la hausse des barèmes</small><b class="big8 negative">+ ${eur(combined.base-constant.base)}</b><p class="muted">Le reste de l’écart vient déjà de la croissance des volumes.</p></div></div></div>`:'';
+  let annualRows=showRisk
+    ? years.map((y,i)=>[y,eur(yyConst[i].base),eur(yy[i].base),'+ '+eur(yy[i].base-yyConst[i].base)])
+    : years.map((y,i)=>[y,eur(yy[i].base),eur(yy[i].after),delta8(yy[i].gain)]);
+  let annualCols=showRisk
+    ? ['Année','Budget avec croissance seule','Budget avec croissance + hausse barèmes','Surcoût barèmes']
+    : ['Année','Sans action','Avec sélection','Écart annuel'];
+  let channelRows=showRisk
+    ? Object.entries(calc8('none',h,ch,s,g.risk).by).map(([k,v])=>[E(chanLabel(k)),eur(calc8('none',h,ch,s,0).by?.[k]?.base||0),eur(v.base),'+ '+eur(v.base-(calc8('none',h,ch,s,0).by?.[k]?.base||0)),f((v.kg||0)/1000,2)])
+    : Object.entries(combined.by).map(([k,v])=>[E(chanLabel(k)),eur(v.base),eur(v.after),delta8(v.gain),f(v.kg/1000,2)]);
+  return `<div class="card section"><h2>Simuler une décision</h2><p>Choisissez une année, une hypothèse de croissance et de hausse tarifaire, puis sélectionnez un ou plusieurs scénarios. Les cartes se cumulent pour donner un ordre de grandeur additionné.</p><div class="strat-fields">${stratField('Année cible',h,"stratGeneral('horizon',Math.max(D.year,Math.min(2035,+this.value)))",'min="2025" max="2035"')}${slider82('Croissance annuelle des ventes',D.growth,-20,60,1,"set('growth',+this.value)")}${slider82('Hausse annuelle des barèmes dès 2028',g.risk,0,50,1,"stratGeneral('risk',+this.value)")}${stratChoice('Canal',ch,[['all','Tous les canaux'],...cs.map(x=>[x,chanLabel(x)])],"stratChannel=this.value;render()")}${stratChoice('Filière',s,[['all','Toutes filières'],['M','Ménagère'],['P','PRO']],"stratScope=this.value;render()")}</div><label class="strat-check"><input type="checkbox" ${cfg8().includeService?'checked':''} onchange="set8('includeService',this.checked)"> Simuler un statu quo où Litha serait responsable de tous les gobelets et couvercles (même sans logo)</label><p class="muted">${cfg8().includeService?'Hypothèse de responsabilité intégrale pour les scénarios uniquement. La déclaration réelle ne change pas.':'Les scénarios suivent le périmètre actuellement renseigné. Si les emballages de service sont hors budget, leur suppression ou leur dé-marquage ne génère pas d’économie REP. Cocher ci-dessus pour tester le risque si Litha en était responsable.'}</p><details><summary>Calendrier de transition</summary><div class="strat-fields">${stratField('Début',g.start,"stratGeneral('start',Math.max(D.year,Math.min(2035,+this.value)))")}${stratField('Fin',g.end,"stratGeneral('end',Math.max(stratSettings().start,Math.min(2035,+this.value)))")}</div></details><p class="muted">Barèmes 2027 + hypothèse de hausse à partir de 2028 ; volumes issus de ${D.year}, multipliés par ${f(qfactor(h),2)} en ${h}. Les écarts affichés en négatif correspondent à des économies REP.</p></div><h2>Scénarios stratégiques</h2><div class="scenario8-grid">${cards}</div><div class="card section scenario8-selected"><h2>${E(title)} · ${h}</h2><p><b>${E(name)}</b></p>${summaryText}${scenarioMetrics}${scenarioText}</div>${editor}${riskBlock}<div class="card section"><h2>Évolution annuelle · ${E(showRisk?'Sans action':name)}</h2>${trend(showRisk?'Budget REP au poids (€ HT/an)' : 'Contribution au poids (€ HT/an)',years,graph,'€')}<details><summary>Résultats année par année</summary>${table(annualCols,annualRows)}</details><details><summary>Répartition par canal · ${h}</summary>${table(showRisk?['Canal','Croissance seule','Croissance + hausse barèmes','Surcoût barèmes','Matière évitée (t)']:['Canal','Sans action','Avec sélection','Écart annuel','Matière évitée (t)'],channelRows)}</details></div>${stratHistory()}<details class="card section"><summary>Éco-modulations et conditions avancées</summary>${stratAdvanced(['light','mono','reuse'].includes(primary)?primary:'light',h)}</details><div class="card section"><button class="btn" onclick="export8()">Exporter la synthèse de tous les scénarios (CSV)</button><p class="muted">Le cumul affiché est un outil d’aide à la décision. Il additionne les effets REP au poids des scénarios sélectionnés.</p></div>`;
+};
+export8=function(){scenarioCache8.clear();let g=stratSettings(),rows=[['Année','Scénario','Canal','Filière','Croissance %','Hausse tarifaire %','Sans action € HT','Avec action € HT','Écart € HT','Masse évitée kg','Statut']];for(let y=Math.max(2027,D.year);y<=g.horizon;y++)for(let [id,label] of defs8){let r=calc8(id,y,stratChannel,stratScope,g.risk);rows.push([y,label,chanLabel(stratChannel),stratScope,D.growth,g.risk,r.base,r.blocked?'':r.after,r.blocked?'':-r.gain,r.blocked?'':r.kg,r.blocked?'À compléter':'Simulation au poids'])}download('Litha_scenarios_V87.csv',csv(rows))};
 </script></body></html>
